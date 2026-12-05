@@ -161,7 +161,7 @@ def main():
             adaptive_batch_min=config.ADAPTIVE_BATCH_MIN,
             adaptive_sleep_min=config.ADAPTIVE_SLEEP_MIN,
             adaptive_sleep_max=config.ADAPTIVE_SLEEP_MAX,
-            logger=logger
+            logger=logger,
         )
         runner.run()
         
@@ -171,6 +171,8 @@ def main():
         from PyQt6.QtWidgets import QApplication
         from gui.worker import Worker
         from gui.main_window import MainWindow
+
+        pending_uris = []
 
         # 5. Define Worker Factory (for GUI to create workers on demand)
         def create_worker():
@@ -189,7 +191,8 @@ def main():
                 adaptive_batch_min=config.ADAPTIVE_BATCH_MIN,
                 adaptive_sleep_min=config.ADAPTIVE_SLEEP_MIN,
                 adaptive_sleep_max=config.ADAPTIVE_SLEEP_MAX,
-                logger=logger
+                logger=logger,
+                manual_uris=pending_uris,
             )
 
         app = QApplication(sys.argv)
@@ -197,7 +200,8 @@ def main():
             app_state=app_state,
             worker_factory=create_worker,
             config=config,
-            logger=logger
+            logger=logger,
+            pending_uris=pending_uris,
         )
         window.show()
         sys.exit(app.exec())

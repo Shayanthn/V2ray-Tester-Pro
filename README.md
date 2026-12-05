@@ -1,9 +1,16 @@
 ﻿# V2Ray Tester Pro
 
-![Version](https://img.shields.io/badge/version-5.2.0-blue.svg)
+![Version](https://img.shields.io/badge/version-5.3.0-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
 **V2Ray Tester Pro** is an advanced, enterprise-grade tool for testing, filtering, and managing V2Ray/Xray configurations. It allows you to scan thousands of subscription links, verify their connectivity, measure speed (ping/download/upload), and export the working configurations.
+
+## 🚀 New in v5.3.0
+
+- **Import subscriptions locally**: Paste links or Base64 subscriptions, or import bounded UTF-8 text files; duplicate links are removed before testing.
+- **Manage results**: Search, filter by protocol, sort numeric measurements, inspect result details, copy multiple links, and remove selected results.
+- **Export reliably**: Save selected or all results as JSON, or generate the supported subscription formats.
+- **Faster scanning UI**: Table sorting and filter refreshes are deferred while results stream in, keeping large scans more responsive.
 
 ## 🚀 New in v5.2.0
 
@@ -19,11 +26,6 @@ python main.py --version
 ```
 
 Validation is structural and policy-based; it does not prove that a remote server is reachable or that every option is accepted by a particular Xray-core build.
-
-- **Modern GUI**: A completely redesigned interface with a dark theme, sidebar navigation, and dashboard.
-- **Dashboard**: Real-time statistics on total configs, working servers, and average ping.
-- **QR Code & Sharing**: Right-click on any result to generate a QR code or copy the configuration link.
-- **Performance**: Optimized testing engine with lower resource usage.
 
 ## ✨ Features
 
@@ -68,14 +70,16 @@ The **Dashboard** gives you a quick overview of the current session. It shows th
 
 ### Scan & Test
 1. Go to the **Scan & Test** tab.
-2. Click **Start New Scan**. The application will automatically fetch configurations from the defined sources (subscriptions).
-3. Watch the progress bar and status log.
+2. Paste V2Ray/Xray URIs or a Base64 subscription, or use **Import text file** for a local subscription file.
+3. Review the staged links, remove entries if needed, then click **Start New Scan**. The application also fetches configurations from the defined sources.
+4. Watch the progress bar and status log.
 
 ### Results
 1. Go to the **Results Table** tab to see the working configurations.
 2. **Right-click** on any row to:
    - **Copy Link**: Copy the `vless://` or `vmess://` link to your clipboard.
    - **Show QR Code**: Display a QR code to scan with your mobile V2Ray client (e.g., v2rayNG, Streisand).
+3. Search/filter results, double-click a row to inspect its details, or export selected/all tested results as JSON.
 
 ## 🏗️ Building from Source
 

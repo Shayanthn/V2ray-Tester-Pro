@@ -32,6 +32,9 @@ class ModernStyles:
         background-color: #2a2d2e;
         color: #ffffff;
     }
+    QPushButton#SidebarBtn:focus {
+        border: 1px solid #3794ff;
+    }
     QPushButton#SidebarBtn:checked {
         background-color: #37373d;
         color: #ffffff;
@@ -71,6 +74,43 @@ class ModernStyles:
     QPushButton#StopBtn:hover {
         background-color: #b71c1c;
     }
+    QPushButton#StopBtn:disabled {
+        background-color: #3a2a2a;
+        color: #888888;
+    }
+
+    QLineEdit, QPlainTextEdit, QListWidget, QComboBox {
+        background-color: #202020;
+        color: #f0f0f0;
+        border: 1px solid #454545;
+        border-radius: 5px;
+        padding: 7px;
+        selection-background-color: #094771;
+    }
+    QLineEdit:focus, QPlainTextEdit:focus, QListWidget:focus, QComboBox:focus {
+        border: 1px solid #3794ff;
+    }
+    QPushButton {
+        background-color: #333333;
+        color: #e5e5e5;
+        border: 1px solid #454545;
+        border-radius: 5px;
+        padding: 7px 12px;
+    }
+    QPushButton:hover {
+        background-color: #424242;
+    }
+    QPushButton:disabled {
+        color: #777777;
+        background-color: #292929;
+    }
+    QLabel#PageSubtitle, QLabel#MutedLabel {
+        color: #a0a0a0;
+    }
+    QLabel#SectionTitle {
+        font-size: 16px;
+        font-weight: bold;
+    }
     
     /* Table */
     QTableWidget {
@@ -79,6 +119,14 @@ class ModernStyles:
         border: none;
         selection-background-color: #094771;
         selection-color: white;
+        outline: none;
+    }
+    QTableWidget::item {
+        padding: 5px;
+        border-bottom: 1px solid #303030;
+    }
+    QTableWidget::item:selected {
+        background-color: #094771;
     }
     QHeaderView::section {
         background-color: #333333;
@@ -103,6 +151,11 @@ class ModernStyles:
     QProgressBar::chunk {
         background-color: #007acc;
         border-radius: 5px;
+    }
+    QStatusBar {
+        background-color: #252526;
+        color: #cccccc;
+        border-top: 1px solid #333333;
     }
     
     /* Cards/Panels */
