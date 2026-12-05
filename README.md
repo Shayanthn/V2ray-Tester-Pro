@@ -1,11 +1,24 @@
 ﻿# V2Ray Tester Pro
 
-![Version](https://img.shields.io/badge/version-5.1.2-blue.svg)
+![Version](https://img.shields.io/badge/version-5.2.0-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
 **V2Ray Tester Pro** is an advanced, enterprise-grade tool for testing, filtering, and managing V2Ray/Xray configurations. It allows you to scan thousands of subscription links, verify their connectivity, measure speed (ping/download/upload), and export the working configurations.
 
-## 🚀 New in v5.1.2
+## 🚀 New in v5.2.0
+
+- **Offline config validation**: Check a local Xray JSON file's structure and security policy without starting Xray or making network requests.
+- **Actionable diagnostics**: Reports malformed inbounds/outbounds, blocked payloads, and blacklisted server addresses.
+- **Safer startup**: Source-list updates are skipped during validation and version/help commands.
+
+### Validate a local config (offline)
+
+```bash
+python main.py --validate-config path/to/config.json
+python main.py --version
+```
+
+Validation is structural and policy-based; it does not prove that a remote server is reachable or that every option is accepted by a particular Xray-core build.
 
 - **Modern GUI**: A completely redesigned interface with a dark theme, sidebar navigation, and dashboard.
 - **Dashboard**: Real-time statistics on total configs, working servers, and average ping.

@@ -1,45 +1,71 @@
 import sys
 import logging
 import argparse
+import json
+from pathlib import Path
 
 # Import modules
 from config.enterprise_config import EnterpriseConfig
 from utils.logger import setup_logger
 from utils.security_validator import SecurityValidator
-from core.app_state import AppState
-from core.xray_manager import XrayManager
-from core.config_processor import ConfigProcessor
-from core.test_runner import TestRunner
-from core.network_manager import NetworkManager, ConfigDiscoverer
-from core.subscription_manager import SubscriptionManager
 
 def main():
     # 1. Initialize Configuration
     config = EnterpriseConfig()
-    
-    # Auto-update sources if configured
-    config.update_sources_from_remote()
-    
-    # 2. Setup Logging
+
+    # 2. Parse CLI Arguments
+    parser = argparse.ArgumentParser(description=config.APP_NAME)
+    parser.add_argument('--cli', action='store_true', help='Run in CLI mode')
+    parser.add_argument('--max-configs', type=int, default=0, help='Limit number of configs to test')
+    parser.add_argument('--debug', action='store_true', help='Enable debug logging')
+    parser.add_argument(
+        '--validate-config',
+        metavar='FILE',
+        help='Validate a local Xray JSON config without starting Xray or making network requests',
+    )
+    parser.add_argument('--version', action='version', version=f'%(prog)s {config.APP_VERSION}')
+    args = parser.parse_args()
+
+    if args.validate_config is not None:
+        security_validator = SecurityValidator(
+            max_uri_length=config.MAX_URI_LENGTH,
+            protocol_whitelist=config.PROTOCOL_WHITELIST,
+            banned_payloads=config.BANNED_PAYLOADS,
+            ip_blacklist=config.IP_BLACKLIST,
+            domain_blacklist=config.DOMAIN_BLACKLIST,
+            logger=logging.getLogger("ConfigValidator")
+        )
+        config_path = Path(args.validate_config)
+        try:
+            if config_path.stat().st_size > 4 * 1024 * 1024:
+                print("Validation failed: config file exceeds the 4 MiB size limit.", file=sys.stderr)
+                sys.exit(1)
+            with config_path.open('r', encoding='utf-8') as config_file:
+                config_json = json.load(config_file)
+        except OSError as error:
+            print(f"Validation failed: cannot read '{config_path}': {error}", file=sys.stderr)
+            sys.exit(1)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            print(f"Validation failed: '{config_path}' is not valid UTF-8 JSON: {error}", file=sys.stderr)
+            sys.exit(1)
+
+        issues = security_validator.get_config_issues(config_json)
+        if issues:
+            for issue in issues:
+                print(f"ERROR: {issue}", file=sys.stderr)
+            sys.exit(1)
+        print(f"OK: '{config_path}' passed structural and security validation.")
+        return
+
+    # 3. Setup Logging
     logger = setup_logger(
         name="EnterpriseApp",
         log_file=config.LOG_FILE,
         level=logging.INFO
     )
-    
-    # 3. Parse CLI Arguments
-    parser = argparse.ArgumentParser(description=config.APP_NAME)
-    parser.add_argument('--cli', action='store_true', help='Run in CLI mode')
-    parser.add_argument('--max-configs', type=int, default=0, help='Limit number of configs to test')
-    parser.add_argument('--debug', action='store_true', help='Enable debug logging')
-    args = parser.parse_args()
-    
     if args.debug:
         logger.setLevel(logging.DEBUG)
-        
-    # 4. Initialize Core Dependencies (Dependency Injection)
-    
-    # Utils
+
     security_validator = SecurityValidator(
         max_uri_length=config.MAX_URI_LENGTH,
         protocol_whitelist=config.PROTOCOL_WHITELIST,
@@ -48,6 +74,18 @@ def main():
         domain_blacklist=config.DOMAIN_BLACKLIST,
         logger=logger
     )
+
+    # Auto-update sources only when starting the interactive/network workflow.
+    config.update_sources_from_remote()
+
+    from core.app_state import AppState
+    from core.xray_manager import XrayManager
+    from core.config_processor import ConfigProcessor
+    from core.test_runner import TestRunner
+    from core.network_manager import NetworkManager, ConfigDiscoverer
+    from core.subscription_manager import SubscriptionManager
+
+    # 4. Initialize Core Dependencies (Dependency Injection)
     
     # Core Managers
     app_state = AppState(
