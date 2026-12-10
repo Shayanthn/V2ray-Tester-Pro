@@ -68,35 +68,86 @@ class SecurityValidator:
                 
         return True
     
-    def validate_config(self, config_json: dict) -> bool:
-        """Validates a configuration JSON for security compliance."""
-        if not config_json or not isinstance(config_json, dict):
-            return False
-            
-        # Check for banned payloads in the entire config
-        config_str = json.dumps(config_json).lower()
+    def get_config_issues(self, config_json: Any) -> list[str]:
+        """Return structural and security issues found in an Xray JSON config."""
+        if not isinstance(config_json, dict):
+            return ["The configuration root must be a JSON object."]
+
+        issues = []
+        outbounds = config_json.get("outbounds")
+        if not isinstance(outbounds, list) or not outbounds:
+            issues.append("'outbounds' must be a non-empty array.")
+        elif any(
+            not isinstance(outbound, dict)
+            or not isinstance(outbound.get("protocol"), str)
+            or not outbound["protocol"].strip()
+            for outbound in outbounds
+        ):
+            issues.append("Every outbound must be an object with a non-empty protocol.")
+
+        inbounds = config_json.get("inbounds")
+        if inbounds is not None:
+            if not isinstance(inbounds, list):
+                issues.append("'inbounds' must be an array when provided.")
+            elif any(
+                not isinstance(inbound, dict)
+                or not isinstance(inbound.get("protocol"), str)
+                or not inbound["protocol"].strip()
+                for inbound in inbounds
+            ):
+                issues.append("Every inbound must be an object with a non-empty protocol.")
+
+        for section_name in ("inbounds", "outbounds"):
+            section = config_json.get(section_name, [])
+            if not isinstance(section, list):
+                continue
+            for index, item in enumerate(section):
+                if not isinstance(item, dict):
+                    continue
+                settings = item.get("settings", {})
+                if not isinstance(settings, dict):
+                    issues.append(f"{section_name}[{index}].settings must be an object.")
+
+        try:
+            config_str = json.dumps(config_json).lower()
+        except (TypeError, ValueError):
+            issues.append("The configuration contains values that cannot be represented as JSON.")
+            return issues
+
         for banned in self.banned_payloads:
             if banned in config_str:
-                self.logger.warning(f"Banned payload in config: {banned}")
-                return False
-                
-        # Validate outbound settings
-        outbounds = config_json.get("outbounds", [])
-        for outbound in outbounds:
-            if outbound.get("protocol") == "freedom":
-                continue
-                
-            settings = outbound.get("settings", {})
-            servers = settings.get("servers", [])
-            vnext = settings.get("vnext", [])
-            
-            all_servers = servers + vnext
-            for server in all_servers:
-                address = server.get("address", "")
-                if self.is_blacklisted(address):
-                    self.logger.warning(f"Blacklisted server in config: {address}")
-                    return False
-        return True
+                issues.append(f"Blocked payload detected: {banned}")
+
+        if isinstance(outbounds, list):
+            for index, outbound in enumerate(outbounds):
+                if not isinstance(outbound, dict):
+                    continue
+                settings = outbound.get("settings", {})
+                if not isinstance(settings, dict):
+                    continue
+                for key in ("servers", "vnext"):
+                    servers = settings.get(key, [])
+                    if not isinstance(servers, list):
+                        issues.append(f"outbounds[{index}].settings.{key} must be an array.")
+                        continue
+                    for server in servers:
+                        if not isinstance(server, dict):
+                            issues.append(
+                                f"Every entry in outbounds[{index}].settings.{key} must be an object."
+                            )
+                            continue
+                        address = server.get("address", "")
+                        if isinstance(address, str) and self.is_blacklisted(address):
+                            issues.append(f"Blocked server address: {address}")
+
+        return issues
+
+    def validate_config(self, config_json: dict) -> bool:
+        """Validates a configuration JSON for security compliance."""
+        issues = self.get_config_issues(config_json)
+        for issue in issues:
+            self.logger.warning("Configuration validation failed: %s", issue)
+        return not issues
     
     def is_blacklisted(self, address: str) -> bool:
         """Checks if an address (IP or domain) is blacklisted."""

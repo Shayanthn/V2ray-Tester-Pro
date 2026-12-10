@@ -1,9 +1,7 @@
 import asyncio
 import logging
-import re
-import base64
 import aiohttp
-from typing import Set
+from typing import Iterable, Set
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from core.app_state import AppState
@@ -11,7 +9,7 @@ from core.test_runner import TestRunner
 from core.config_processor import ConfigProcessor
 from core.network_manager import NetworkManager, ConfigDiscoverer
 from core.subscription_manager import SubscriptionManager
-from utils.security_validator import SecurityValidator
+from core.config_importer import ConfigImporter
 
 class Worker(QThread):
     """Background worker for running tests without freezing the GUI."""
@@ -36,7 +34,8 @@ class Worker(QThread):
                  adaptive_batch_min: int,
                  adaptive_sleep_min: float,
                  adaptive_sleep_max: float,
-                 logger: logging.Logger):
+                 logger: logging.Logger,
+                 manual_uris: Iterable[str] = ()):
         super().__init__()
         self.app_state = app_state
         self.test_runner = test_runner
@@ -54,6 +53,7 @@ class Worker(QThread):
         self.adaptive_sleep_min = adaptive_sleep_min
         self.adaptive_sleep_max = adaptive_sleep_max
         self.logger = logger
+        self.manual_uris = ConfigImporter.unique_uris(manual_uris)
         
         self.config_queue = asyncio.Queue()
         self.unique_uris: Set[str] = set()
@@ -78,14 +78,19 @@ class Worker(QThread):
             
             async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
                 self.session = session
+
+                self.update_status.emit(f"Queueing {len(self.manual_uris)} imported configurations...")
+                await self._queue_uris(self.manual_uris)
                 
                 # Phase 1: Aggregation
-                self.update_status.emit("Phase 1: Fetching from aggregators...")
-                await self._fetch_and_queue_configs(self.aggregator_links)
+                if not self.app_state.stop_signal.is_set():
+                    self.update_status.emit("Phase 1: Fetching from aggregators...")
+                    await self._fetch_and_queue_configs(self.aggregator_links)
                 
                 # Phase 2: Direct Sources
-                self.update_status.emit("Phase 2: Fetching from direct sources...")
-                await self._fetch_and_queue_configs(self.direct_config_sources)
+                if not self.app_state.stop_signal.is_set():
+                    self.update_status.emit("Phase 2: Fetching from direct sources...")
+                    await self._fetch_and_queue_configs(self.direct_config_sources)
                 
                 self.app_state.total = self.config_queue.qsize()
                 self.update_status.emit(f"Phase 3: Testing {self.app_state.total} configs...")
@@ -111,22 +116,37 @@ class Worker(QThread):
             self.app_state.is_running = False
             self.finished.emit()
     
-    async def _fetch_and_queue_configs(self, sources: Set[str]):
+    async def _fetch_and_queue_configs(self, sources: Iterable[str]):
         """Fetches configs from all sources and puts them in the queue."""
-        tasks = [self._process_source(url) for url in sources]
+        tasks = [
+            asyncio.create_task(self._process_source(url))
+            for url in sources
+            if not self.app_state.stop_signal.is_set()
+        ]
         if tasks:
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
     
     async def _process_source(self, url: str):
         """Processes a single source URL and adds valid URIs to the queue."""
         try:
             configs = await self.config_discoverer.fetch_configs_from_source(url, session=self.session)
-            for uri in configs:
-                if uri not in self.unique_uris and self.test_runner.security_validator.validate_uri(uri):
-                    self.unique_uris.add(uri)
-                    await self.config_queue.put(uri)
+            await self._queue_uris(configs)
         except Exception as e:
             self.logger.warning(f"Failed to process source {url}: {e}")
+
+    async def _queue_uris(self, uris: Iterable[str]) -> int:
+        """Validate, deduplicate, and queue configuration URIs."""
+        queued = 0
+        for uri in uris:
+            if (
+                isinstance(uri, str)
+                and uri not in self.unique_uris
+                and self.test_runner.security_validator.validate_uri(uri)
+            ):
+                self.unique_uris.add(uri)
+                await self.config_queue.put(uri)
+                queued += 1
+        return queued
     
     async def _run_workers(self):
         """Creates and manages a pool of worker tasks."""
@@ -153,119 +173,61 @@ class Worker(QThread):
         total_count = 0
         
         while True:
+            uri = await self.config_queue.get()
             try:
                 if self.app_state.stop_signal.is_set():
-                    break
-                    
-                uri = await self.config_queue.get()
-                
-                # Update currently testing URI
+                    continue
+
                 self.app_state.currently_testing = uri
                 self.current_test.emit(uri)
-                
-                async with self.semaphore:
-                    # Process the URI
-                    config_json = self.config_processor.build_config_from_uri(uri, port)
-                    if config_json:
-                        # Run async test
-                        test_result = await self.test_runner.run_full_test(
-                            config_json, port, self.session
-                        )
-                        
-                        total_count += 1
-                        
-                        if test_result:
-                            test_result['uri'] = uri
-                            test_result['country'] = "Unknown" 
-                            
-                            self.app_state.found += 1
-                            success_count += 1
-                            self.app_state.results.append(test_result)
-                            self.app_state.update_stats(test_result)
-                                
-                            self.result_ready.emit(test_result)
-                        else:
+
+                try:
+                    async with self.semaphore:
+                        config_json = self.config_processor.build_config_from_uri(uri, port)
+                        if not config_json:
                             self.app_state.failed += 1
                             self.app_state.update_stats(None)
-                
-                # Update progress
+                        else:
+                            test_result = await self.test_runner.run_full_test(
+                                config_json, port, self.session
+                            )
+                            total_count += 1
+                            if test_result:
+                                test_result["uri"] = uri
+                                test_result.setdefault("country", "Unknown")
+                                self.app_state.found += 1
+                                success_count += 1
+                                self.app_state.results.append(test_result)
+                                self.app_state.update_stats(test_result)
+                                self.result_ready.emit(test_result)
+                            else:
+                                self.app_state.failed += 1
+                                self.app_state.update_stats(None)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    self.logger.error(
+                        "Worker %s failed to process a configuration: %s",
+                        worker_id,
+                        error,
+                        exc_info=True,
+                    )
+                    self.app_state.failed += 1
+                    self.app_state.update_stats(None)
+
                 self.app_state.progress += 1
                 self.update_progress.emit(self.app_state.progress)
-                
-                # Update adaptive parameters
-                if self.adaptive_testing and total_count % 10 == 0:
+
+                if self.adaptive_testing and total_count and total_count % 10 == 0:
                     self.app_state.update_adaptive_params(
-                        success_count, total_count, 
-                        self.adaptive_batch_max, self.adaptive_batch_min,
-                        self.adaptive_sleep_min, self.adaptive_sleep_max
+                        success_count,
+                        total_count,
+                        self.adaptive_batch_max,
+                        self.adaptive_batch_min,
+                        self.adaptive_sleep_min,
+                        self.adaptive_sleep_max,
                     )
                     if self.app_state.adaptive_sleep > 0:
                         await asyncio.sleep(self.app_state.adaptive_sleep)
-                
-                self.config_queue.task_done()
-                
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                self.logger.error(f"Worker {worker_id} error: {e}")
-                self.config_queue.task_done()
-                if self.app_state.stop_signal.is_set():
-                    break
-                    
-                uri = await self.config_queue.get()
-                
-                # Update currently testing URI
-                self.app_state.currently_testing = uri
-                self.current_test.emit(uri)
-                
-                # Process the URI
-                config_json = self.config_processor.build_config_from_uri(uri, port)
-                if config_json:
-                    # Run blocking test in thread pool
-                    loop = asyncio.get_event_loop()
-                    test_result = await loop.run_in_executor(
-                        self.thread_pool, self.test_runner.run_full_test, config_json, port
-                    )
-                    
-                    total_count += 1
-                    
-                    if test_result:
-                        test_result['uri'] = uri
-                        
-                        # Get GeoIP info (using NetworkManager logic if needed, or simple lookup)
-                        # For now, we skip complex GeoIP to keep it simple or use a placeholder
-                        # In original code it called self._get_country_from_ip which used aiohttp
-                        # We can add that to NetworkManager if needed, but for now let's assume it's handled or skipped
-                        test_result['country'] = "Unknown" 
-                        
-                        self.app_state.found += 1
-                        success_count += 1
-                        self.app_state.results.append(test_result)
-                        self.app_state.update_stats(test_result)
-                            
-                        self.result_ready.emit(test_result)
-                    else:
-                        self.app_state.failed += 1
-                        self.app_state.update_stats(None)
-                
-                # Update progress
-                self.app_state.progress += 1
-                self.update_progress.emit(self.app_state.progress)
-                
-                # Update adaptive parameters
-                if self.adaptive_testing and total_count % 10 == 0:
-                    self.app_state.update_adaptive_params(
-                        success_count, total_count, 
-                        self.adaptive_batch_max, self.adaptive_batch_min,
-                        self.adaptive_sleep_min, self.adaptive_sleep_max
-                    )
-                    if self.app_state.adaptive_sleep > 0:
-                        await asyncio.sleep(self.app_state.adaptive_sleep)
-                
-                self.config_queue.task_done()
-                
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                self.logger.error(f"Worker {worker_id} error: {e}")
+            finally:
                 self.config_queue.task_done()
